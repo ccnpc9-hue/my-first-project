@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>JSON Leaf · JSON 格式化工具</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f3f5ef;color:#192f29;font:15px system-ui;margin:auto;width:min(1180px,92%)}
+header,nav,footer,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{padding:26px 0;border-bottom:1px solid #ccd6cf;font-size:20px}
+svg{width:36px}
+small,footer{color:#516960;font-size:13px}
+.push{margin-left:auto}
+h1{font-size:clamp(26px,4vw,42px);letter-spacing:-1px;margin:35px 0 8px}
+p{margin:0 0 28px;color:#516960}
+button,select{font:inherit;color:inherit;border:1px solid #cfdad2;padding:8px 14px;border-radius:9px;background:white;cursor:pointer}
+button:enabled:hover,select:hover{border-color:#23805a}
+button:disabled{opacity:.45;cursor:default}
+#save{background:#176544;color:white}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+section{border:1px solid #d4ded6;border-radius:16px;overflow:hidden;background:white}
+.bar{height:60px;padding:0 18px;border-bottom:1px solid #dde6de}
+.bar button{font-size:13px;padding:6px 12px}
+textarea,pre{display:block;width:100%;height:clamp(320px,48vh,650px);border:0;resize:none;margin:0;padding:20px;font:15px/1.75 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;color:inherit}
+textarea:focus{outline:2px solid #259663;outline-offset:-2px}
+section+section{background:#132e28;color:#effff4;border-color:#132e28}
+section+section .bar{border-color:#355049}
+#copy{background:#27483f;border-color:#48655d}
+.key{color:#8ce3bb}.value{color:#ffda99}.literal{color:#b7caff}
+#status{color:#146541;overflow-wrap:anywhere}
+#status.error{color:#a63026}
+footer{padding-bottom:28px}
+@media(max-width:700px){main{grid-template-columns:100%}textarea,pre{height:255px}button,select{font-size:14px;padding:8px}header{padding:15px 0}h1{margin-top:20px}}
+</style>
+<header><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="#166949" d="M4 24Q4 4 36 4Q39 37 16 36Q4 35 4 24"/><path stroke="#cefa9f" stroke-width="3" fill="none" d="M4 36L28 12M16 24V14M16 24H26"/></svg><b>JSON Leaf</b><small class="push">本地处理 · 可离线使用</small></header>
+<h1>JSON 格式化工具</h1>
+<p>粘贴或导入 JSON，即时校验并预览结果。</p>
+<nav>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<button id="openFile">导入文件</button><button id="example">载入示例</button>
+<select class="push" id="mode" aria-label="输出格式"><option value="2">缩进 2 格</option><option value="4">缩进 4 格</option><option value="0">压缩</option></select>
+<button id="save">下载 JSON ↓</button>
+</nav>
+<main>
+<section><div class="bar"><b>输入</b><button class="push" id="clear">清空</button></div>
+<textarea id="source" aria-label="输入 JSON" spellcheck="false" placeholder="在这里粘贴 JSON…"></textarea></section>
+<section><div class="bar"><b>输出</b><button class="push" id="copy">复制结果</button></div>
+<pre id="result" tabindex="0" aria-label="输出 JSON"></pre></section>
+</main>
+<footer><span id="status" role="status"></span><span class="push" id="size"></span></footer>
+<script>
+const $ = id => document.getElementById(id);
+const input = $('source'), output = $('result');
+const sample = '{"name":"JSON Leaf","version":"1.0","offline":true,"features":["格式化","校验","压缩"],"config":{"indent":2,"theme":"forest"}}';
+
+// Validate separately so reformatting preserves duplicate keys and numeric literals.
+function format(raw, width) {
+  JSON.parse(raw);
+  const tokens = raw.match(/"(?:\\.|[^"\\])*"|[{}\[\],:]|[^\s{}\[\],:"]+/g);
+  let depth = 0, text = '';
+  const line = () => width ? '\n' + ' '.repeat(width * depth) : '';
+  tokens.forEach((token, i) => {
+    if (token === '}' || token === ']') {
+      depth--;
+      if (!['{','['].includes(tokens[i-1])) text += line();
+    }
+    text += token;
+    if (token === '{' || token === '[') {
+      if (++depth > 256) throw Error('嵌套超过 256 层');
+      if (!['}',']'].includes(tokens[i+1])) text += line();
+    }
+    if (token === ',') text += line();
+    if (token === ':' && width) text += ' ';
+    if (text.length > 8000000) throw Error('输出过长，请选择压缩模式');
+  });
+  return text;
+}
+
+function paint(text) {
+  if (text.length > 50000) return output.textContent = text;
+  const fragment = document.createDocumentFragment();
+  let end = 0;
+  for (const match of text.matchAll(/"(?:\\.|[^"\\])*"|[\w.+-]+/g)) {
+    const span = document.createElement('span');
+    fragment.append(text.slice(end, match.index));
+    end = match.index + match[0].length;
+    span.className = text[end] === ':' ? 'key' : match[0][0] === '"' ? 'value' : 'literal';
+    span.textContent = match[0];
+    fragment.append(span);
+  }
+  fragment.append(text.slice(end));
+  output.replaceChildren(fragment);
+}
+
+function render() {
+  $('copy').disabled = $('save').disabled = true;
+  $('size').textContent = output.textContent = $('status').className = '';
+  if (!input.value.trim()) return $('status').textContent = '等待输入';
+  try {
+    if (input.value.length > 1000000) throw Error('输入超过 100 万字符');
+    const text = format(input.value, Number($('mode').value));
+    paint(text);
+    $('status').textContent = '✓ JSON 有效';
+    $('size').textContent = new Blob([text]).size.toLocaleString() + ' 字节';
+    $('copy').disabled = $('save').disabled = false;
+  } catch (error) {
+    $('status').className = 'error';
+    $('status').textContent = '无法处理 · ' + error.message;
+  }
+}
+function load(value) {
+  input.value = value;
+  render();
+}
+input.oninput = $('mode').onchange = render;
+$('example').onclick = () => load(sample);
+$('clear').onclick = () => { load(''); input.focus(); };
+$('openFile').onclick = () => $('file').click();
+$('file').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = '';
+  if (file.size > 4000000) return alert('文件超过 4 MB');
+  try { load(await file.text()); } catch { alert('无法读取文件'); }
+};
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(output.textContent);
+    $('status').textContent = '✓ 已复制';
+  } catch {
+    getSelection().selectAllChildren(output);
+    $('status').textContent = '请手动复制选中的结果';
+  }
+};
+$('save').onclick = () => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([output.textContent], {type:'application/json'}));
+  link.download = 'leaf.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+};
+load(sample);
+</script>
+</html>
